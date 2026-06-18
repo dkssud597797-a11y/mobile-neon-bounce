@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-select=none, touch-action=none">
+    <title>모바일 네온 바운스</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0b0b1e;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        #gameContainer {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            max-width: 500px;
+            max-height: 1000px;
+            overflow: hidden;
+            background: radial-gradient(circle, #1a1a3a 0%, #0b0b1e 100%);
+            box-shadow: 0 0 20px rgba(0,0,0,0.8);
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: none;
+        }
+        .score-box {
+            position: absolute;
+            top: 20px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            font-size: 2rem;
+            font-weight: bold;
+            color: #00ffcc;
+            text-shadow: 0 0 10px rgba(0,255,204,0.5);
+            font-family: monospace;
+        }
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(11, 11, 30, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            backdrop-filter: blur(5px);
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.3s ease, visibility 0.3s ease;
+            pointer-events: auto;
+            z-index: 10;
+        }
+        .screen.active {
+            opacity: 1;
+            visibility: visible;
+        }
+        h1 {
+            color: #ff007f;
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            text-shadow: 0 0 15px rgba(255,0,127,0.6);
+            text-align: center;
+        }
+        p {
+            color: #ffffff;
+            font-size: 1rem;
+            margin-bottom: 30px;
+            opacity: 0.8;
+            text-align: center;
+            padding: 0 20px;
+            line-height: 1.5;
+        }
+        .btn {
+            padding: 15px 40px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            color: #0b0b1e;
+            background: linear-gradient(45deg, #00ffcc, #007fff);
+            border: none;
+            border-radius: 30px;
+            cursor: pointer;
+            box-shadow: 0 0 15px rgba(0,255,204,0.4);
+            transition: transform 0.1s ease;
+        }
+        .btn:active {
+            transform: scale(0.95);
+        }
+        #gameOverScreen h1 {
+            color: #ff3333;
+            text-shadow: 0 0 15px rgba(255,51,51,0.6);
+        }
+        .final-score {
+            font-size: 1.5rem;
+            color: #fff;
+            margin-bottom: 20px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+        
+        <div class="score-box" id="scoreDisplay">0</div>
+
+        <div class="screen active" id="startScreen">
+            <h1>NEON BOUNCE</h1>
+            <p>화면을 좌우로 드래그하여 패들을 움직이세요.<br>튀어 오르는 공으로 상자를 파괴하세요!</p>
+            <button class="btn" id="startBtn">게임 시작</button>
+        </div>
+
+        <div class="screen" id="gameOverScreen">
+            <h1>GAME OVER</h1>
+            <div class="final-score" id="finalScore">SCORE: 0</div>
+            <button class="btn" id="restartBtn">다시 시작</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const container = document.getElementById('gameContainer');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const startBtn = document.getElementById('startBtn');
+        const restartBtn = document.getElementById('restartBtn');
+        const finalScore = document.getElementById('finalScore');
+
+        let dpr = window.devicePixelRatio || 1;
+        let cw, ch;
+        let gameState = 'START'; // START, PLAYING, GAMEOVER
+        let score = 0;
+        
+        // Game Entities
+        let paddle = { x: 0, y: 0, w: 0, h: 0, targetX: 0 };
+        let ball = { x: 0, y: 0, vx: 0, vy: 0, r: 0, speed: 0 };
+        let bricks = [];
+
+        const brickConfig = { rows: 4, cols: 5, h: 0, padding: 8, marginTop: 80 };
+
+        function initCanvas() {
+            cw = container.clientWidth;
+            ch = container.clientHeight;
+            canvas.width = cw * dpr;
+            canvas.height = ch * dpr;
+            ctx.scale(dpr, dpr);
+            
+            // Responsive sizes
+            paddle.w = cw * 0.25;
+            paddle.h = 12;
+            paddle.y = ch - 60;
+            
+            ball.r = cw * 0.022;
+            brickConfig.h = ch * 0.035;
+        }
+
+        function resetGame() {
+            score = 0;
+            scoreDisplay.innerText = score;
+            paddle.x = cw / 2 - paddle.w / 2;
+            paddle.targetX = paddle.x;
+
+            ball.x = cw / 2;
+            ball.y = paddle.y - ball.r - 5;
+            ball.speed = cw * 0.012; // Speed relative to width
+            ball.vx = (Math.random() - 0.5) * ball.speed;
+            ball.vy = -ball.speed;
+
+            createBricks();
+        }
+
+        function createBricks() {
+            bricks = [];
+            const totalPaddingX = brickConfig.padding * (brickConfig.cols + 1);
+            const brickW = (cw - totalPaddingX) / brickConfig.cols;
+
+            const colors = ['#ff007f', '#ff00ff', '#007fff', '#00ffcc'];
+
+            for (let r = 0; r < brickConfig.rows; r++) {
+                for (let c = 0; c < brickConfig.cols; c++) {
+                    bricks.push({
+                        x: brickConfig.padding + c * (brickW + brickConfig.padding),
+                        y: brickConfig.marginTop + r * (brickConfig.h + brickConfig.padding),
+                        w: brickW,
+                        h: brickConfig.h,
+                        color: colors[r % colors.length],
+                        active: true
+                    });
+                }
+            }
+        }
+
+        // Handle Touch and Drag
+        let isDragging = false;
+        let touchStartX = 0;
+
+        function handlePointerStart(e) {
+            if (gameState !== 'PLAYING') return;
+            isDragging = true;
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const rect = canvas.getBoundingClientRect();
+            const canvasX = clientX - rect.left;
+            paddle.targetX = canvasX - paddle.w / 2;
+        }
+
+        function handlePointerMove(e) {
+            if (!isDragging || gameState !== 'PLAYING') return;
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const rect = canvas.getBoundingClientRect();
+            const canvasX = clientX - rect.left;
+            paddle.targetX = canvasX - paddle.w / 2;
+        }
+
+        function handlePointerEnd() {
+            isDragging = false;
+        }
+
+        window.addEventListener('touchstart', handlePointerStart, { passive: false });
+        window.addEventListener('touchmove', handlePointerMove, { passive: false });
+        window.addEventListener('touchend', handlePointerEnd);
+
+        window.addEventListener('mousedown', handlePointerStart);
+        window.addEventListener('mousemove', handlePointerMove);
+        window.addEventListener('mouseup', handlePointerEnd);
+
+        // Update Physics
+        function update() {
+            if (gameState !== 'PLAYING') return;
+
+            // Interpolate paddle movement for smoothness
+            paddle.x += (paddle.targetX - paddle.x) * 0.3;
+            if (paddle.x < 0) paddle.x = 0;
+            if (paddle.x + paddle.w > cw) paddle.x = cw - paddle.w;
+
+            // Move Ball
+            ball.x += ball.vx;
+            ball.y += ball.vy;
+
+            // Wall Collisions
+            if (ball.x - ball.r < 0) { ball.x = ball.r; ball.vx = -ball.vx; }
+            if (ball.x + ball.r > cw) { ball.x = cw - ball.r; ball.vx = -ball.vx; }
+            if (ball.y - ball.r < 0) { ball.y = ball.r; ball.vy = -ball.vy; }
+
+            // Paddle Collision
+            if (ball.y + ball.r >= paddle.y && ball.y - ball.r <= paddle.y + paddle.h) {
+                if (ball.x >= paddle.x && ball.x <= paddle.x + paddle.w) {
+                    ball.y = paddle.y - ball.r;
+                    
+                    // Angle based on hit location
+                    let hitPos = (ball.x - (paddle.x + paddle.w / 2)) / (paddle.w / 2);
+                    ball.vx = hitPos * ball.speed * 0.8;
+                    ball.vy = -Math.sqrt(ball.speed * ball.speed - ball.vx * ball.vx);
+                }
+            }
+
+            // Brick Collisions
+            let allDestroyed = true;
+            for (let b of bricks) {
+                if (!b.active) continue;
+                allDestroyed = false;
+
+                if (ball.x + ball.r > b.x && ball.x - ball.r < b.x + b.w &&
+                    ball.y + ball.r > b.y && ball.y - ball.r < b.y + b.h) {
+                    
+                    b.active = false;
+                    score += 10;
+                    scoreDisplay.innerText = score;
+                    ball.vy = -ball.vy; // Simple bounce response
+                    break;
+                }
+            }
+
+            if (allDestroyed) {
+                ball.speed *= 1.1; // Increase difficulty
+                createBricks();
+            }
+
+            // Game Over Check
+            if (ball.y - ball.r > ch) {
+                gameState = 'GAMEOVER';
+                finalScore.innerText = `SCORE: ${score}`;
+                gameOverScreen.classList.add('active');
+            }
+        }
+
+        // Render Graphics
+        function draw() {
+            ctx.clearRect(0, 0, cw, ch);
+
+            // Draw Bricks
+            for (let b of bricks) {
+                if (!b.active) continue;
+                ctx.fillStyle = b.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = b.color;
+                ctx.beginPath();
+                ctx.roundRect(b.x, b.y, b.w, b.h, 4);
+                ctx.fill();
+            }
+
+            // Draw Paddle
+            ctx.fillStyle = '#00ffcc';
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#00ffcc';
+            ctx.beginPath();
+            ctx.roundRect(paddle.x, paddle.y, paddle.w, paddle.h, 6);
+            ctx.fill();
+
+            // Draw Ball
+            ctx.fillStyle = '#ffffff';
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Reset shadows for performance
+            ctx.shadowBlur = 0;
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        // UI Listeners
+        startBtn.addEventListener('click', () => {
+            startScreen.classList.remove('active');
+            gameState = 'PLAYING';
+            resetGame();
+        });
+
+        restartBtn.addEventListener('click', () => {
+            gameOverScreen.classList.remove('active');
+            gameState = 'PLAYING';
+            resetGame();
+        });
+
+        // Handle Orientation Change / Resize
+        window.addEventListener('resize', () => {
+            initCanvas();
+            if (gameState === 'PLAYING') resetGame();
+        });
+
+        // Initialize setup
+        initCanvas();
+        loop();
+    </script>
+</body>
+</html>
